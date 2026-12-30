@@ -187,6 +187,7 @@
                             specTagsHtml += `
                                 <div class="spec-tag spec-type-${w.type}">
                                     ${w.name} <strong>${w.weight.toLocaleString('ko-KR', {maximumFractionDigits: 3})}</strong> kg
+                                    ${w.isNew ? '<span class="badge acc" title="기존 목록에 없는 규격입니다. 오타가 아닌지 확인하세요.">새 규격</span>' : ''}
                                 </div>
                             `;
                         });
@@ -350,12 +351,23 @@ if (estData[10] && estData[10][2]) {
         let json_data = XLSX.utils.sheet_to_json(worksheet, {header: 1});
         const pipeSpecs = [[100, 100, 3.2], [100, 100, 3.0], [100, 100, 2.3], [100, 100, 2.1], [100, 50, 2.1], [75, 75, 2.1], [50, 50, 2.1]];
         const cSpecs = [[125, 50, 3.2], [125, 50, 3.0], [125, 50, 2.1], [100, 50, 3.2], [100, 50, 3.0], [100, 50, 2.3], [100, 50, 2.1], [75, 45, 2.3], [75, 45, 2.1]];
-        let resultMap = {}; 
-        
+        let resultMap = {};
+        let section = ""; // 현재 구역: 'pipe'(각관) / 'cbeam'(C형강) / 'other'(브라켓·볼트 등)
+        const nameCol = formType === 'sales' ? 1 : 2; // 제품명 열: 영업 B열, 설계 C열
+
         for (let i = 0; i < json_data.length; i++) {
             let row = json_data[i];
-            if (!row || row.length < 5 || row.join("").includes("소계")) continue;
-            
+            if (!row) continue;
+
+            // "1. 각관", "2. C형강" 같은 구역 제목으로 품목을 구분합니다.
+            let nameText = String(row[nameCol] || "").replace(/\s/g, '').toUpperCase();
+            if (/^\d+\.(?!\d)/.test(nameText)) {
+                section = nameText.includes("각관") ? 'pipe' : nameText.includes("C형강") ? 'cbeam' : 'other';
+                continue;
+            }
+            if (row.join("").includes("소계")) { section = ""; continue; }
+            if (row.length < 5) continue;
+
             let weight = getNum(row[10]); 
             if (weight <= 0) continue;
             
@@ -375,23 +387,33 @@ if (estData[10] && estData[10][2]) {
             }
 
             let matchedPipe = pipeSpecs.find(s => s[0] === p_d1 && s[1] === p_d2 && s[2] === p_t);
-            if (matchedPipe) {
+            let matchedC = cSpecs.find(s => s[0] === c_d1 && s[1] === c_d2 && s[2] === c_t);
+
+            // 품목 결정: 제품명 → 구역 제목 → (둘 다 없으면) 기존 규격 목록 순서
+            let kind = "";
+            if (section !== 'other') {
+                if (nameText.includes("각관")) kind = 'pipe';
+                else if (nameText.includes("C형강")) kind = 'cbeam';
+                else kind = section;
+            }
+            if (!kind) kind = matchedPipe ? 'pipe' : matchedC ? 'cbeam' : '';
+
+            if (kind === 'pipe' && p_d1 > 0 && p_d2 > 0 && p_t > 0) {
                 let type = p_len >= 2 ? 'pipe' : 'short';
                 let specStr = (isNonPerf ? "[무타공] " : "") + (type === 'pipe' ? "각관 " : "단척 ") + `${p_d1}x${p_d2}x${p_t}`;
                 let key = `pipe_${specStr}`;
                 
-                if(!resultMap[key]) resultMap[key] = { type: type, name: specStr, spec: specStr, weight: 0, totalPrice: 0 };
+                if(!resultMap[key]) resultMap[key] = { type: type, name: specStr, spec: specStr, weight: 0, totalPrice: 0, isNew: !matchedPipe };
                 resultMap[key].weight += weight;
                 resultMap[key].totalPrice += priceVal;
                 continue; 
             }
             
-            let matchedC = cSpecs.find(s => s[0] === c_d1 && s[1] === c_d2 && s[2] === c_t);
-            if (matchedC) {
+            if (kind === 'cbeam' && c_d1 > 0 && c_d2 > 0 && c_t > 0) {
                 let specStr = (isNonPerf ? "[무타공] " : "") + `C형강 ${c_d1}x${c_d2}x${c_t}`;
                 let key = `cbeam_${specStr}`;
                 
-                if(!resultMap[key]) resultMap[key] = { type: 'cbeam', name: specStr, spec: specStr, weight: 0, totalPrice: 0 };
+                if(!resultMap[key]) resultMap[key] = { type: 'cbeam', name: specStr, spec: specStr, weight: 0, totalPrice: 0, isNew: !matchedC };
                 resultMap[key].weight += weight;
                 resultMap[key].totalPrice += priceVal;
             }
